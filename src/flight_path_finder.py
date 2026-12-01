@@ -33,6 +33,8 @@ import argparse
 import csv
 import math
 import os
+import random
+import statistics
 import sys
 import time
 import urllib.request
@@ -706,16 +708,28 @@ class RouteResult:
         Airport codes from source to destination. Empty if no route exists.
     distance_km : float
         Total length of the route in kilometers (``math.inf`` if no route)
-    nodes_expanded : int
-        Number of vertices removed from the priority queue with ``delMin``
+    explored : list of str
+        Airport codes the search expanded (removed from its queue), in order
     seconds : float
         Wall-clock time the search took
     """
     algorithm: str
     path: list = field(default_factory=list)
     distance_km: float = math.inf
-    nodes_expanded: int = 0
+    explored: list = field(default_factory=list)
     seconds: float = 0.0
+
+    @property
+    def nodes_expanded(self):
+        """
+        Number of airports the search expanded.
+
+        Returns
+        -------
+        int
+            ``len(explored)``
+        """
+        return len(self.explored)
 
     @property
     def legs(self):
@@ -768,8 +782,8 @@ def dijkstra(aGraph, start, end=None):
 
     Returns
     -------
-    int
-        Number of vertices removed from the priority queue (expanded)
+    list of Vertex
+        Vertices removed from the priority queue (expanded), in order
 
     Examples
     --------
@@ -783,20 +797,16 @@ def dijkstra(aGraph, start, end=None):
     >>> [v.getId() for v in traverse(g.getVertex('z'))]
     ['u', 'x', 'y', 'z']
     """
-    for v in aGraph:
-        v.setDistance(sys.maxsize)
-        v.setPred(None)
-        v.setColor('white')
-
+    resetVertices(aGraph)
     pq = PriorityQueue()
     start.setDistance(0)
     pq.buildHeap([(v.getDistance(), v) for v in aGraph])
-    expanded = 0
+    expanded = []
     while not pq.isEmpty():
         currentVert = pq.delMin()
         if currentVert.getDistance() == sys.maxsize:
             break  # everything left in the queue is unreachable
-        expanded += 1
+        expanded.append(currentVert)
         currentVert.setColor('black')
         if currentVert is end:
             break
@@ -806,6 +816,250 @@ def dijkstra(aGraph, start, end=None):
                 nextVert.setDistance(newDist)
                 nextVert.setPred(currentVert)
                 pq.decreaseKey(nextVert, newDist)
+    return expanded
+
+
+def resetVertices(aGraph):
+    """
+    Prepare every vertex for a new search.
+
+    Sets each distance to ``sys.maxsize``, each predecessor to None and each
+    color to ``'white'``, the starting state the book's searches assume.
+
+    Parameters
+    ----------
+    aGraph : Graph
+        Graph whose vertices are reset
+
+    Returns
+    -------
+    None
+    """
+    for v in aGraph:
+        v.setDistance(sys.maxsize)
+        v.setPred(None)
+        v.setColor('white')
+
+
+class Queue:
+    """
+    First-in, first-out queue (book section 4.12, "Implementing a Queue in
+    Python").
+
+    The rear of the queue is position 0 of the list, so ``enqueue`` inserts
+    at the front of the list and ``dequeue`` pops from the end, as in the
+    book.
+
+    Parameters
+    ----------
+    None
+
+    Attributes
+    ----------
+    items : list
+        Items in the queue; the item at the end of the list leaves first
+
+    Examples
+    --------
+    >>> q = Queue()
+    >>> q.enqueue('a')
+    >>> q.enqueue('b')
+    >>> q.dequeue(), q.size(), q.isEmpty()
+    ('a', 1, False)
+    """
+
+    def __init__(self):
+        """
+        Initialize an empty queue.
+        """
+        self.items = []
+
+    def isEmpty(self):
+        """
+        Whether the queue is empty.
+
+        Returns
+        -------
+        bool
+            True if there are no items
+        """
+        return self.items == []
+
+    def enqueue(self, item):
+        """
+        Add an item to the rear of the queue.
+
+        Parameters
+        ----------
+        item : object
+            Item to add
+
+        Returns
+        -------
+        None
+        """
+        self.items.insert(0, item)
+
+    def dequeue(self):
+        """
+        Remove and return the item at the front of the queue.
+
+        Returns
+        -------
+        object
+            The item that has been in the queue the longest
+        """
+        return self.items.pop()
+
+    def size(self):
+        """
+        Number of items in the queue.
+
+        Returns
+        -------
+        int
+            Count of items
+        """
+        return len(self.items)
+
+
+def bfs(g, start, end=None):
+    """
+    Breadth first search (book section 8.9, Listing 2).
+
+    Finds the path with the fewest edges, ignoring weights. Vertices start
+    white, turn gray when discovered and black when fully explored; each
+    discovered vertex gets its distance (number of edges from ``start``)
+    and predecessor set and is added to a :class:`Queue`.
+
+    Additions to the book's version: vertices are reset first, ``start`` is
+    colored gray before the loop (as the book's text describes), and if
+    ``end`` is given the search stops once ``end`` is removed from the queue.
+
+    Parameters
+    ----------
+    g : Graph
+        Graph to search
+    start : Vertex
+        Vertex to start from
+    end : Vertex, optional
+        Stop early once this vertex is removed from the queue
+
+    Returns
+    -------
+    list of Vertex
+        Vertices removed from the queue (expanded), in order
+
+    Examples
+    --------
+    >>> g = Graph()
+    >>> for f, t in [('fool', 'pool'), ('fool', 'foil'), ('pool', 'poll'),
+    ...              ('foil', 'fail'), ('poll', 'pall'), ('fail', 'pall')]:
+    ...     g.addEdge(f, t)
+    >>> expanded = bfs(g, g.getVertex('fool'))
+    >>> g.getVertex('pall').getDistance()
+    3
+    >>> [v.getId() for v in traverse(g.getVertex('pall'))]
+    ['fool', 'pool', 'poll', 'pall']
+    """
+    resetVertices(g)
+    start.setDistance(0)
+    start.setPred(None)
+    start.setColor('gray')
+    vertQueue = Queue()
+    vertQueue.enqueue(start)
+    expanded = []
+    while vertQueue.size() > 0:
+        currentVert = vertQueue.dequeue()
+        expanded.append(currentVert)
+        if currentVert is end:
+            break
+        for nbr in currentVert.getConnections():
+            if nbr.getColor() == 'white':
+                nbr.setColor('gray')
+                nbr.setDistance(currentVert.getDistance() + 1)
+                nbr.setPred(currentVert)
+                vertQueue.enqueue(nbr)
+        currentVert.setColor('black')
+    return expanded
+
+
+def astar(aGraph, start, end, heuristic):
+    """
+    A* search: Dijkstra's algorithm guided toward ``end`` by a heuristic.
+
+    A* is not in the book. This version is built from the book's Dijkstra
+    and :class:`PriorityQueue`. The only change in idea is the priority:
+    instead of the distance from ``start`` (g), a vertex is ordered by
+    g + h, where h is the heuristic's estimate of the distance left to
+    ``end``. Vertices pulled toward the destination are expanded first, so
+    far fewer vertices are expanded before ``end`` is reached.
+
+    Unlike the book's Dijkstra, the queue starts with only ``start``;
+    vertices are added with ``add`` when first discovered (colored gray)
+    and updated with ``decreaseKey`` if a shorter path is found later.
+
+    The answer is guaranteed to be shortest when the heuristic is
+    *consistent*: h(u) <= weight(u, v) + h(v) for every edge, and h(end) = 0.
+    The great-circle distance to the destination is consistent for this
+    graph because every edge weight is itself a great-circle distance
+    (triangle inequality on a sphere). With a consistent heuristic, a
+    vertex's distance is final once it is expanded (colored black).
+
+    Parameters
+    ----------
+    aGraph : Graph
+        Graph to search. Edge weights must not be negative.
+    start : Vertex
+        Vertex to start from
+    end : Vertex
+        Vertex to find a path to
+    heuristic : callable
+        Function taking a Vertex and returning an estimate of its distance
+        to ``end`` that never overestimates
+
+    Returns
+    -------
+    list of Vertex
+        Vertices removed from the priority queue (expanded), in order
+
+    Examples
+    --------
+    With a heuristic of 0 everywhere, A* behaves exactly like Dijkstra:
+
+    >>> g = Graph()
+    >>> for f, t, w in [('u', 'v', 2), ('u', 'w', 5), ('u', 'x', 1), ('x', 'w', 3),
+    ...                 ('x', 'y', 1), ('y', 'w', 1), ('y', 'z', 1), ('w', 'z', 5)]:
+    ...     g.addEdge(f, t, w)
+    >>> expanded = astar(g, g.getVertex('u'), g.getVertex('z'), lambda v: 0)
+    >>> g.getVertex('z').getDistance(), [v.getId() for v in traverse(g.getVertex('z'))]
+    (3, ['u', 'x', 'y', 'z'])
+    """
+    resetVertices(aGraph)
+    pq = PriorityQueue()
+    start.setDistance(0)
+    start.setColor('gray')
+    pq.add((heuristic(start), start))
+    expanded = []
+    while not pq.isEmpty():
+        currentVert = pq.delMin()
+        expanded.append(currentVert)
+        currentVert.setColor('black')
+        if currentVert is end:
+            break
+        for nextVert in currentVert.getConnections():
+            if nextVert.getColor() == 'black':
+                continue  # distance already final
+            newDist = currentVert.getDistance() + currentVert.getWeight(nextVert)
+            if newDist < nextVert.getDistance():
+                nextVert.setDistance(newDist)
+                nextVert.setPred(currentVert)
+                priority = newDist + heuristic(nextVert)
+                if nextVert in pq:
+                    pq.decreaseKey(nextVert, priority)
+                else:
+                    nextVert.setColor('gray')
+                    pq.add((priority, nextVert))
     return expanded
 
 
@@ -1088,10 +1342,99 @@ class FlightGraph(Graph):
         a = self.vertList[code].data
         return f'{code}  {a.name} ({a.city}, {a.country})'
 
+    def heuristicTo(self, end):
+        """
+        Great-circle distance heuristic for A* searches toward ``end``.
+
+        Parameters
+        ----------
+        end : Vertex
+            Destination airport vertex
+
+        Returns
+        -------
+        callable
+            Function taking a Vertex and returning its great-circle
+            distance to ``end`` in km
+        """
+        e = end.data
+        return lambda v: haversine(v.data.lat, v.data.lon, e.lat, e.lon)
+
+    def findRoute(self, src, dst, algorithm='dijkstra'):
+        """
+        Find a route between two airports.
+
+        Parameters
+        ----------
+        src : str
+            Code of the departure airport
+        dst : str
+            Code of the arrival airport
+        algorithm : str, optional
+            One of the keys of :data:`ALGORITHMS`:
+
+            * ``'dijkstra'``: shortest total distance, :func:`dijkstra`
+            * ``'astar'``: shortest total distance, :func:`astar` with the
+              great-circle heuristic
+            * ``'bfs'``: fewest flights, :func:`bfs`
+
+        Returns
+        -------
+        RouteResult
+            The route, its length in km, and the airports the search
+            expanded. ``result.path`` is empty if ``dst`` cannot be reached.
+
+        Raises
+        ------
+        KeyError
+            If either airport is not in the graph
+        ValueError
+            If ``algorithm`` is not recognized
+
+        Examples
+        --------
+        >>> g = FlightGraph()
+        >>> for code, lat, lon in [('A', 0, 0), ('B', 0, 10), ('C', 0, 20), ('D', 30, 10)]:
+        ...     g.addAirport(code, code, code, 'X', lat, lon)
+        >>> for s, d in [('A', 'D'), ('D', 'C'), ('A', 'B'), ('B', 'C')]:
+        ...     g.addRoute(s, d)
+        >>> g.findRoute('A', 'C').path
+        ['A', 'B', 'C']
+        >>> g.findRoute('A', 'C', 'astar').path
+        ['A', 'B', 'C']
+        >>> g.findRoute('C', 'A', 'bfs').found
+        False
+        """
+        if algorithm not in ALGORITHMS:
+            raise ValueError(f'Unknown algorithm: {algorithm} (choose from {", ".join(ALGORITHMS)})')
+        for code in (src, dst):
+            if code not in self:
+                raise KeyError(f'Unknown airport: {code}')
+        start, end = self.getVertex(src), self.getVertex(dst)
+
+        t0 = time.perf_counter()
+        if algorithm == 'dijkstra':
+            expanded = dijkstra(self, start, end)
+        elif algorithm == 'astar':
+            expanded = astar(self, start, end, self.heuristicTo(end))
+        else:
+            expanded = bfs(self, start, end)
+        seconds = time.perf_counter() - t0
+
+        result = RouteResult(ALGORITHMS[algorithm], explored=[v.getId() for v in expanded],
+                             seconds=seconds)
+        if end.getPred() is not None or start is end:
+            path = traverse(end)
+            result.path = [v.getId() for v in path]
+            # BFS distances count flights, so add up the leg lengths in km.
+            result.distance_km = sum(a.getWeight(b) for a, b in zip(path, path[1:]))
+        return result
+
     def shortestRoute(self, src, dst):
         """
-        Shortest route by distance between two airports, using
-        :func:`dijkstra`.
+        Shortest route by distance, using :func:`dijkstra`.
+
+        Same as ``findRoute(src, dst, 'dijkstra')``.
 
         Parameters
         ----------
@@ -1103,39 +1446,13 @@ class FlightGraph(Graph):
         Returns
         -------
         RouteResult
-            The route, its length, and how many airports were expanded.
-            ``result.path`` is empty if ``dst`` cannot be reached.
-
-        Raises
-        ------
-        KeyError
-            If either airport is not in the graph
-
-        Examples
-        --------
-        >>> g = FlightGraph()
-        >>> for code, lat, lon in [('A', 0, 0), ('B', 0, 10), ('C', 0, 20), ('D', 30, 10)]:
-        ...     g.addAirport(code, code, code, 'X', lat, lon)
-        >>> for s, d in [('A', 'B'), ('B', 'C'), ('A', 'D'), ('D', 'C')]:
-        ...     g.addRoute(s, d)
-        >>> g.shortestRoute('A', 'C').path
-        ['A', 'B', 'C']
-        >>> g.shortestRoute('C', 'A').found
-        False
+            See :meth:`findRoute`
         """
-        for code in (src, dst):
-            if code not in self:
-                raise KeyError(f'Unknown airport: {code}')
-        start, end = self.getVertex(src), self.getVertex(dst)
+        return self.findRoute(src, dst, 'dijkstra')
 
-        t0 = time.perf_counter()
-        expanded = dijkstra(self, start, end)
-        result = RouteResult('Dijkstra', nodes_expanded=expanded,
-                             seconds=time.perf_counter() - t0)
-        if end.getDistance() != sys.maxsize:
-            result.path = [v.getId() for v in traverse(end)]
-            result.distance_km = end.getDistance()
-        return result
+
+ALGORITHMS = {'dijkstra': 'Dijkstra', 'astar': 'A*', 'bfs': 'BFS (fewest flights)'}
+"""dict: Algorithm keys accepted by :meth:`FlightGraph.findRoute` and their display names."""
 
 
 def format_route(graph, result):
@@ -1147,7 +1464,7 @@ def format_route(graph, result):
     graph : FlightGraph
         Graph the route was found in
     result : RouteResult
-        Result returned by a search such as :meth:`FlightGraph.shortestRoute`
+        Result returned by :meth:`FlightGraph.findRoute`
 
     Returns
     -------
@@ -1184,20 +1501,250 @@ def format_route(graph, result):
     return '\n'.join(lines)
 
 
+def format_summary(results, total_airports):
+    """
+    Format several searches for the same route as a comparison table.
+
+    Parameters
+    ----------
+    results : list of RouteResult
+        Results for the same pair of airports
+    total_airports : int
+        Number of airports in the graph, used to show the share expanded
+
+    Returns
+    -------
+    str
+        Table with one row per algorithm: distance, legs, airports
+        expanded and time
+    """
+    header = f'  {"Algorithm":<22}{"Distance":>12}{"Legs":>6}{"Airports expanded":>20}{"Time":>12}'
+    lines = [header]
+    for r in results:
+        share = r.nodes_expanded / total_airports * 100
+        expanded = f'{r.nodes_expanded:,} ({share:.0f}%)'
+        dist = f'{r.distance_km:,.0f} km' if r.found else 'no route'
+        lines.append(f'  {r.algorithm:<22}{dist:>12}{r.legs:>6}{expanded:>20}'
+                     f'{r.seconds * 1000:>9.1f} ms')
+    return '\n'.join(lines)
+
+
+def compare_algorithms(graph, n=100, seed=0):
+    """
+    Run Dijkstra and A* on the same random routes.
+
+    Airport pairs are drawn at random until ``n`` pairs that have a route
+    are found, so unreachable pairs do not skew the averages.
+
+    Parameters
+    ----------
+    graph : FlightGraph
+        Graph to search
+    n : int, optional
+        Number of routes to compare
+    seed : int, optional
+        Random seed, so the same routes are chosen every run
+
+    Returns
+    -------
+    list of tuple
+        One ``(dijkstra_result, astar_result)`` pair of
+        :class:`RouteResult` per route
+    """
+    rng = random.Random(seed)
+    codes = sorted(graph.getVertices())
+    rows = []
+    while len(rows) < n:
+        src, dst = rng.sample(codes, 2)
+        d = graph.findRoute(src, dst, 'dijkstra')
+        if not d.found:
+            continue
+        rows.append((d, graph.findRoute(src, dst, 'astar')))
+    return rows
+
+
+def format_comparison(rows, total_airports):
+    """
+    Summarize a Dijkstra vs A* comparison as a text table.
+
+    Parameters
+    ----------
+    rows : list of tuple
+        Output of :func:`compare_algorithms`
+    total_airports : int
+        Number of airports in the graph
+
+    Returns
+    -------
+    str
+        Mean and median airports expanded and run time for each algorithm,
+        how many routes had the same distance, and the average reduction in
+        airports expanded with A*
+    """
+    def stats(values):
+        return sum(values) / len(values), statistics.median(values)
+
+    n = len(rows)
+    d_exp = stats([d.nodes_expanded for d, _ in rows])
+    a_exp = stats([a.nodes_expanded for _, a in rows])
+    d_ms = stats([d.seconds * 1000 for d, _ in rows])
+    a_ms = stats([a.seconds * 1000 for _, a in rows])
+    same = sum(math.isclose(d.distance_km, a.distance_km, rel_tol=1e-9) for d, a in rows)
+    fewer = [1 - a.nodes_expanded / d.nodes_expanded for d, a in rows]
+
+    blank = ''
+    lines = [
+        f'Dijkstra vs A* on {n} random routes ({total_airports:,} airports in the graph)',
+        '',
+        f'  {blank:<28}{"Dijkstra":>10}{"A*":>10}',
+        f'  {"Airports expanded (mean)":<28}{d_exp[0]:>10,.0f}{a_exp[0]:>10,.0f}',
+        f'  {"Airports expanded (median)":<28}{d_exp[1]:>10,.0f}{a_exp[1]:>10,.0f}',
+        f'  {"Time in ms (mean)":<28}{d_ms[0]:>10.1f}{a_ms[0]:>10.1f}',
+        f'  {"Time in ms (median)":<28}{d_ms[1]:>10.1f}{a_ms[1]:>10.1f}',
+        '',
+        f'  Same shortest distance: {same}/{n} routes',
+        f'  A* expanded {sum(fewer) / n:.1%} fewer airports on average '
+        f'(best {max(fewer):.1%}, worst {min(fewer):.1%})',
+    ]
+    return '\n'.join(lines)
+
+
+def _great_circle_points(lat1, lon1, lat2, lon2, steps=64):
+    """
+    Points along the great circle between two locations, for drawing.
+
+    Parameters
+    ----------
+    lat1 : float
+        Latitude of the start point in degrees
+    lon1 : float
+        Longitude of the start point in degrees
+    lat2 : float
+        Latitude of the end point in degrees
+    lon2 : float
+        Longitude of the end point in degrees
+    steps : int, optional
+        Number of segments
+
+    Returns
+    -------
+    list of list of tuple
+        ``(lon, lat)`` points, split into separate pieces wherever the line
+        crosses the 180th meridian so it is not drawn across the whole map
+    """
+    p1, l1, p2, l2 = map(math.radians, (lat1, lon1, lat2, lon2))
+    a = (math.cos(p1) * math.cos(l1), math.cos(p1) * math.sin(l1), math.sin(p1))
+    b = (math.cos(p2) * math.cos(l2), math.cos(p2) * math.sin(l2), math.sin(p2))
+    omega = math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b)))))
+    pieces, piece, prev_lon = [], [], None
+    for i in range(steps + 1):
+        t = i / steps
+        if omega < 1e-9:
+            x, y, z = a
+        else:
+            s1 = math.sin((1 - t) * omega) / math.sin(omega)
+            s2 = math.sin(t * omega) / math.sin(omega)
+            x, y, z = (s1 * u + s2 * v for u, v in zip(a, b))
+        lon = math.degrees(math.atan2(y, x))
+        lat = math.degrees(math.atan2(z, math.hypot(x, y)))
+        if prev_lon is not None and abs(lon - prev_lon) > 180:
+            pieces.append(piece)
+            piece = []
+        piece.append((lon, lat))
+        prev_lon = lon
+    pieces.append(piece)
+    return pieces
+
+
+def plot_route_map(graph, results, filename):
+    """
+    Draw world maps of the same route found by different algorithms.
+
+    Each panel shows every airport as a small gray dot (together they
+    outline the continents), the airports the algorithm expanded in orange,
+    and the route as red great-circle arcs. Requires ``matplotlib``.
+
+    Parameters
+    ----------
+    graph : FlightGraph
+        Graph the routes were found in
+    results : list of RouteResult
+        Results to draw, one panel each, for example Dijkstra and A* for
+        the same airports
+    filename : str
+        Image file to write, for example ``'images/JFK-SIN.png'``
+
+    Returns
+    -------
+    str
+        The path the image was written to
+    """
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    folder = os.path.dirname(filename)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+
+    lons = [v.data.lon for v in graph]
+    lats = [v.data.lat for v in graph]
+    fig, axes = plt.subplots(len(results), 1, figsize=(12, 5.4 * len(results)), squeeze=False)
+    for ax, r in zip(axes[:, 0], results):
+        ax.scatter(lons, lats, s=1.5, color='#c8c8c8', linewidths=0, label='Airport')
+        explored = [graph.getVertex(c).data for c in r.explored]
+        ax.scatter([a.lon for a in explored], [a.lat for a in explored], s=9,
+                   color='#f28e2b', linewidths=0, label='Expanded by the search')
+        for s, d in zip(r.path, r.path[1:]):
+            a, b = graph.getVertex(s).data, graph.getVertex(d).data
+            for piece in _great_circle_points(a.lat, a.lon, b.lat, b.lon):
+                ax.plot([p[0] for p in piece], [p[1] for p in piece], color='#d62728', linewidth=2)
+        for i, code in enumerate(r.path):
+            a = graph.getVertex(code).data
+            ax.plot(a.lon, a.lat, 'o', color='#d62728',
+                    markersize=6 if i in (0, len(r.path) - 1) else 4)
+            ax.annotate(code, (a.lon, a.lat), textcoords='offset points', xytext=(4, 4),
+                        fontsize=9, fontweight='bold')
+        route = ' -> '.join(r.path)
+        ax.set_title(f'{r.algorithm}: {route}  |  {r.distance_km:,.0f} km  |  '
+                     f'{r.nodes_expanded:,} of {graph.numVertices:,} airports expanded',
+                     fontsize=11)
+        ax.set_xlim(-180, 180)
+        ax.set_ylim(-60, 90)
+        ax.set_aspect('equal')
+        ax.set_xticks([])
+        ax.set_yticks([])
+        ax.legend(loc='lower left', fontsize=9, markerscale=4, frameon=False)
+    fig.tight_layout()
+    fig.savefig(filename, dpi=110)
+    plt.close(fig)
+    return filename
+
+
 def main():
     """
     Command-line entry point.
 
-    With two airport codes, prints the Dijkstra route between them.
-    With no arguments, prints a few demo routes from :data:`DEMO_ROUTES`.
+    * Two airport codes: prints the Dijkstra itinerary (and the
+      fewest-flights itinerary if it differs) and a table comparing
+      Dijkstra, A* and BFS on that route.
+    * No airport codes: does the same for each route in
+      :data:`DEMO_ROUTES`.
+    * ``--compare N``: compares Dijkstra and A* on N random routes.
+    * ``--map FILE``: also saves a map of the Dijkstra and A* searches for
+      the first route.
 
     Returns
     -------
     None
     """
-    parser = argparse.ArgumentParser(description='Find the shortest flight route between two airports.')
+    parser = argparse.ArgumentParser(description='Find and compare flight routes between airports.')
     parser.add_argument('src', nargs='?', help='departure airport IATA code, e.g. JFK')
     parser.add_argument('dst', nargs='?', help='arrival airport IATA code, e.g. SIN')
+    parser.add_argument('--compare', type=int, metavar='N',
+                        help='compare Dijkstra and A* on N random routes')
+    parser.add_argument('--map', metavar='FILE',
+                        help='save a map of the Dijkstra and A* searches (first route only)')
     parser.add_argument('--data-dir', default=DEFAULT_DATA_DIR, help='folder for the OpenFlights files')
     args = parser.parse_args()
     if bool(args.src) != bool(args.dst):
@@ -1211,17 +1758,30 @@ def main():
     graph = FlightGraph.fromOpenFlights(args.data_dir)
     print(f'Loaded {graph.numVertices:,} airports and {graph.numRoutes():,} routes\n')
 
-    if args.src:
-        pairs = [(args.src.upper(), args.dst.upper())]
-    else:
-        pairs = DEMO_ROUTES
-
-    for src, dst in pairs:
-        try:
-            print(format_route(graph, graph.shortestRoute(src, dst)))
-        except KeyError as err:
-            print(f'Error: {err.args[0]}')
+    if args.compare:
+        print(format_comparison(compare_algorithms(graph, args.compare), graph.numVertices))
         print()
+        if not args.src and not args.map:
+            return
+
+    pairs = [(args.src.upper(), args.dst.upper())] if args.src else DEMO_ROUTES
+    for i, (src, dst) in enumerate(pairs):
+        try:
+            results = [graph.findRoute(src, dst, alg) for alg in ALGORITHMS]
+        except KeyError as err:
+            print(f'Error: {err.args[0]}\n')
+            continue
+        dijkstra_result, astar_result, bfs_result = results
+        print(format_route(graph, dijkstra_result))
+        if bfs_result.found and bfs_result.path != dijkstra_result.path:
+            print()
+            print(format_route(graph, bfs_result))
+        print()
+        print(format_summary(results, graph.numVertices))
+        print()
+        if args.map and i == 0 and dijkstra_result.found:
+            saved = plot_route_map(graph, [dijkstra_result, astar_result], args.map)
+            print(f'Map saved to {saved}\n')
 
 
 if __name__ == '__main__':
