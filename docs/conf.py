@@ -10,7 +10,7 @@
 project = 'Flight Path Finder'
 copyright = '2026, Ruben Sanchez Gutierrez'
 author = 'Ruben Sanchez Gutierrez'
-release = '0.1.0'
+release = '1.0.0'
 
 import os
 import sys

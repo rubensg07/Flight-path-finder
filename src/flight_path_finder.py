@@ -1,8 +1,9 @@
 """
 flight_path_finder.py
 ====================================
-Finds shortest flight routes between airports around the world and compares
-how much work Dijkstra's algorithm and A* search do on a real network.
+Finds shortest flight routes between airports around the world, compares
+how much work Dijkstra's algorithm and A* search do on a real network, and
+finds the route with the fewest flights with breadth first search.
 
 Airports are the vertices of a weighted, directed graph and airline routes are
 the edges. Edge weights are great-circle distances in kilometers computed with
@@ -10,11 +11,14 @@ the haversine formula. The same formula is used as the A* heuristic, since the
 straight-line distance over the Earth's surface can never be longer than any
 real route.
 
-The graph, binary heap, priority queue and Dijkstra code follow the designs in
-*Problem Solving with Algorithms and Data Structures using Python* by Miller
-and Ranum (https://runestone.academy/ns/books/published/pythonds/index.html):
-the ``Vertex`` and ``Graph`` classes from section 8.6, the binary heap from
-section 7.10, and Dijkstra's algorithm from section 8.20.
+The graph, binary heap, priority queue, queue, Dijkstra and breadth first
+search code follow the designs in *Problem Solving with Algorithms and Data
+Structures using Python* by Miller and Ranum
+(https://runestone.academy/ns/books/published/pythonds/index.html): the
+``Vertex`` and ``Graph`` classes from section 8.6, the queue from section
+4.12, the binary heap from section 7.10, breadth first search from section
+8.9 and Dijkstra's algorithm from section 8.20. A* is not in the book; it is
+built from the book's Dijkstra and priority queue.
 
 Data comes from the OpenFlights airports and routes datasets
 (https://openflights.org/data.html). The files are downloaded automatically
@@ -24,9 +28,10 @@ Run from the command line::
 
     python src/flight_path_finder.py JFK SIN
     python src/flight_path_finder.py          # runs a few demo routes
+    python src/flight_path_finder.py --compare 100 --charts images --maps-dir images
 
 | Author: Ruben Sanchez Gutierrez
-| Date: 2026 November 23
+| Date: 2026 December 10
 """
 
 import argparse
@@ -923,7 +928,7 @@ class Queue:
         return len(self.items)
 
 
-def bfs(g, start, end=None):
+def bfs(g, start, end=None, shortestTies=False):
     """
     Breadth first search (book section 8.9, Listing 2).
 
@@ -936,6 +941,14 @@ def bfs(g, start, end=None):
     colored gray before the loop (as the book's text describes), and if
     ``end`` is given the search stops once ``end`` is removed from the queue.
 
+    With ``shortestTies=True`` the search also picks, among all paths with
+    the fewest edges, the one with the smallest total weight. The book's
+    BFS keeps the first predecessor it finds. Here, when a gray vertex
+    one level further down is reached again from another vertex on the
+    current level, its predecessor is replaced if that path is shorter.
+    Because the queue removes a whole level before the next one, every
+    vertex's predecessor is final by the time it is removed from the queue.
+
     Parameters
     ----------
     g : Graph
@@ -944,6 +957,8 @@ def bfs(g, start, end=None):
         Vertex to start from
     end : Vertex, optional
         Stop early once this vertex is removed from the queue
+    shortestTies : bool, optional
+        Break ties between fewest-edge paths by total edge weight
 
     Returns
     -------
@@ -961,6 +976,17 @@ def bfs(g, start, end=None):
     3
     >>> [v.getId() for v in traverse(g.getVertex('pall'))]
     ['fool', 'pool', 'poll', 'pall']
+
+    Both routes to ``'pall'`` have 3 edges; with ``shortestTies`` the
+    lighter one through ``'foil'`` is chosen:
+
+    >>> g = Graph()
+    >>> for f, t, w in [('fool', 'pool', 5), ('fool', 'foil', 1), ('pool', 'poll', 5),
+    ...                 ('foil', 'fail', 1), ('poll', 'pall', 5), ('fail', 'pall', 1)]:
+    ...     g.addEdge(f, t, w)
+    >>> expanded = bfs(g, g.getVertex('fool'), shortestTies=True)
+    >>> [v.getId() for v in traverse(g.getVertex('pall'))]
+    ['fool', 'foil', 'fail', 'pall']
     """
     resetVertices(g)
     start.setDistance(0)
@@ -968,6 +994,7 @@ def bfs(g, start, end=None):
     start.setColor('gray')
     vertQueue = Queue()
     vertQueue.enqueue(start)
+    weight = {start: 0}  # total edge weight of the path found to each vertex
     expanded = []
     while vertQueue.size() > 0:
         currentVert = vertQueue.dequeue()
@@ -975,11 +1002,18 @@ def bfs(g, start, end=None):
         if currentVert is end:
             break
         for nbr in currentVert.getConnections():
+            newWeight = weight[currentVert] + currentVert.getWeight(nbr)
             if nbr.getColor() == 'white':
                 nbr.setColor('gray')
                 nbr.setDistance(currentVert.getDistance() + 1)
                 nbr.setPred(currentVert)
+                weight[nbr] = newWeight
                 vertQueue.enqueue(nbr)
+            elif (shortestTies and nbr.getColor() == 'gray'
+                  and nbr.getDistance() == currentVert.getDistance() + 1
+                  and newWeight < weight[nbr]):
+                nbr.setPred(currentVert)
+                weight[nbr] = newWeight
         currentVert.setColor('black')
     return expanded
 
@@ -1376,7 +1410,8 @@ class FlightGraph(Graph):
             * ``'dijkstra'``: shortest total distance, :func:`dijkstra`
             * ``'astar'``: shortest total distance, :func:`astar` with the
               great-circle heuristic
-            * ``'bfs'``: fewest flights, :func:`bfs`
+            * ``'bfs'``: fewest flights, and the shortest of those routes,
+              :func:`bfs` with ``shortestTies=True``
 
         Returns
         -------
@@ -1418,7 +1453,7 @@ class FlightGraph(Graph):
         elif algorithm == 'astar':
             expanded = astar(self, start, end, self.heuristicTo(end))
         else:
-            expanded = bfs(self, start, end)
+            expanded = bfs(self, start, end, shortestTies=True)
         seconds = time.perf_counter() - t0
 
         result = RouteResult(ALGORITHMS[algorithm], explored=[v.getId() for v in expanded],
@@ -1669,8 +1704,8 @@ def plot_route_map(graph, results, filename):
     graph : FlightGraph
         Graph the routes were found in
     results : list of RouteResult
-        Results to draw, one panel each, for example Dijkstra and A* for
-        the same airports
+        Results to draw, one panel each, for example Dijkstra, A* and BFS
+        for the same airports
     filename : str
         Image file to write, for example ``'images/JFK-SIN.png'``
 
@@ -1721,6 +1756,116 @@ def plot_route_map(graph, results, filename):
     return filename
 
 
+CHART_COLORS = {'Dijkstra': '#257de0', 'A*': '#f47230'}
+"""dict: Color of each algorithm in the comparison charts."""
+
+
+def _style_chart_axes(ax):
+    """
+    Give a chart light gridlines and no top or right border.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Axes to style
+
+    Returns
+    -------
+    None
+    """
+    ax.grid(True, color='#e6e6e6', linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ('top', 'right'):
+        ax.spines[side].set_visible(False)
+    for side in ('left', 'bottom'):
+        ax.spines[side].set_color('#9c9c9c')
+    ax.tick_params(colors='#555555')
+    ax.yaxis.set_major_formatter(lambda y, _: f'{y:,.0f}')
+
+
+def plot_comparison_charts(rows, total_airports, folder):
+    """
+    Draw charts of a Dijkstra vs A* comparison.
+
+    Two images are written. Requires ``matplotlib``.
+
+    * ``expanded_per_route.png``: airports expanded by each algorithm on
+      every route, with the routes sorted by how many airports Dijkstra
+      expanded. A gray line joins the two values for the same route.
+    * ``expanded_vs_length.png``: airports expanded compared with the
+      length of the shortest route, one dot per route and algorithm.
+
+    Parameters
+    ----------
+    rows : list of tuple
+        Output of :func:`compare_algorithms`
+    total_airports : int
+        Number of airports in the graph, shown as a reference line
+    folder : str
+        Folder to write the images to. Created if it does not exist.
+
+    Returns
+    -------
+    list of str
+        Paths of the images written
+    """
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    os.makedirs(folder, exist_ok=True)
+    n = len(rows)
+    paths = []
+
+    # 1. Airports expanded on each route.
+    ordered = sorted(rows, key=lambda r: r[0].nodes_expanded, reverse=True)
+    xs = list(range(1, n + 1))
+    d_vals = [d.nodes_expanded for d, _ in ordered]
+    a_vals = [a.nodes_expanded for _, a in ordered]
+    fig, ax = plt.subplots(figsize=(11, 5))
+    ax.vlines(xs, a_vals, d_vals, color='#d0d0d0', linewidth=1, zorder=1)
+    ax.scatter(xs, d_vals, s=30, color=CHART_COLORS['Dijkstra'], edgecolors='white',
+               linewidths=0.8, label='Dijkstra', zorder=2)
+    ax.scatter(xs, a_vals, s=30, color=CHART_COLORS['A*'], edgecolors='white',
+               linewidths=0.8, label='A*', zorder=3)
+    ax.axhline(total_airports, color='#9c9c9c', linewidth=1, linestyle='--', zorder=0)
+    ax.annotate(f'All {total_airports:,} airports', (n, total_airports), textcoords='offset points',
+                xytext=(0, 4), ha='right', fontsize=9, color='#555555')
+    _style_chart_axes(ax)
+    ax.set_xlim(0, n + 1)
+    ax.set_ylim(0, total_airports * 1.08)
+    ax.set_xlabel(f'Route (the {n} random routes, sorted by airports Dijkstra expanded)')
+    ax.set_ylabel('Airports expanded')
+    ax.set_title(f'Airports expanded by Dijkstra and A* on {n} random routes',
+                 loc='left', fontsize=12)
+    ax.legend(loc='upper right', bbox_to_anchor=(1, 0.93), frameon=False)
+    fig.tight_layout()
+    path = os.path.join(folder, 'expanded_per_route.png')
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+    paths.append(path)
+
+    # 2. Airports expanded compared with route length.
+    fig, ax = plt.subplots(figsize=(11, 5))
+    for name, index in (('Dijkstra', 0), ('A*', 1)):
+        ax.scatter([r[index].distance_km for r in rows], [r[index].nodes_expanded for r in rows],
+                   s=30, color=CHART_COLORS[name], edgecolors='white', linewidths=0.8,
+                   label=name, zorder=2 + index)
+    _style_chart_axes(ax)
+    ax.xaxis.set_major_formatter(lambda x, _: f'{x:,.0f}')
+    ax.set_ylim(0, total_airports * 1.08)
+    ax.set_xlabel('Length of the shortest route (km)')
+    ax.set_ylabel('Airports expanded')
+    ax.set_title('Airports expanded compared with route length', loc='left', fontsize=12)
+    ax.legend(loc='center right', frameon=False)
+    fig.tight_layout()
+    path = os.path.join(folder, 'expanded_vs_length.png')
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+    paths.append(path)
+    return paths
+
+
 def main():
     """
     Command-line entry point.
@@ -1731,8 +1876,12 @@ def main():
     * No airport codes: does the same for each route in
       :data:`DEMO_ROUTES`.
     * ``--compare N``: compares Dijkstra and A* on N random routes.
-    * ``--map FILE``: also saves a map of the Dijkstra and A* searches for
+    * ``--charts DIR``: saves charts of the comparison (runs it on 100
+      routes if ``--compare`` is not given).
+    * ``--map FILE``: saves a map of the Dijkstra, A* and BFS searches for
       the first route.
+    * ``--maps-dir DIR``: saves a map like that for every route shown,
+      named for example ``JFK-SIN.png``.
 
     Returns
     -------
@@ -1743,12 +1892,18 @@ def main():
     parser.add_argument('dst', nargs='?', help='arrival airport IATA code, e.g. SIN')
     parser.add_argument('--compare', type=int, metavar='N',
                         help='compare Dijkstra and A* on N random routes')
+    parser.add_argument('--charts', metavar='DIR',
+                        help='save charts of the Dijkstra vs A* comparison to DIR')
     parser.add_argument('--map', metavar='FILE',
-                        help='save a map of the Dijkstra and A* searches (first route only)')
+                        help='save a map of the Dijkstra, A* and BFS searches (first route only)')
+    parser.add_argument('--maps-dir', metavar='DIR',
+                        help='save a map of the searches for every route shown to DIR')
     parser.add_argument('--data-dir', default=DEFAULT_DATA_DIR, help='folder for the OpenFlights files')
     args = parser.parse_args()
     if bool(args.src) != bool(args.dst):
         parser.error('give both a departure and an arrival airport, or neither')
+    if args.charts and not args.compare:
+        args.compare = 100
 
     # Airport names contain accents (e.g. Madrid-Barajas); print them correctly
     # even when the Windows console defaults to a non-UTF-8 code page.
@@ -1759,9 +1914,14 @@ def main():
     print(f'Loaded {graph.numVertices:,} airports and {graph.numRoutes():,} routes\n')
 
     if args.compare:
-        print(format_comparison(compare_algorithms(graph, args.compare), graph.numVertices))
+        rows = compare_algorithms(graph, args.compare)
+        print(format_comparison(rows, graph.numVertices))
         print()
-        if not args.src and not args.map:
+        if args.charts:
+            for saved in plot_comparison_charts(rows, graph.numVertices, args.charts):
+                print(f'Chart saved to {saved}')
+            print()
+        if not args.src and not args.map and not args.maps_dir:
             return
 
     pairs = [(args.src.upper(), args.dst.upper())] if args.src else DEMO_ROUTES
@@ -1779,8 +1939,15 @@ def main():
         print()
         print(format_summary(results, graph.numVertices))
         print()
-        if args.map and i == 0 and dijkstra_result.found:
-            saved = plot_route_map(graph, [dijkstra_result, astar_result], args.map)
+        if not dijkstra_result.found:
+            continue
+        maps = []
+        if args.map and i == 0:
+            maps.append(args.map)
+        if args.maps_dir:
+            maps.append(os.path.join(args.maps_dir, f'{src}-{dst}.png'))
+        for filename in maps:
+            saved = plot_route_map(graph, results, filename)
             print(f'Map saved to {saved}\n')
 
 
